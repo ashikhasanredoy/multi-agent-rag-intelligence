@@ -494,6 +494,15 @@ code, pre {
   border-bottom-right-radius: 4px;
 }
 
+.message-row.user .message-bubble p {
+  margin-bottom: 0;
+  white-space: pre-wrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
 .message-row.assistant .message-bubble {
   background: transparent;
   color: var(--text-primary);
