@@ -19,10 +19,11 @@ An enterprise-grade, multi-agent AI system orchestrating **LangGraph**, **Hybrid
    - [Node 9: Final Response & Citation Synthesizer](#9-final-response-agent)
 3. [🧠 Multi-Tier Memory Subsystem (All Memory Types Explained)](#-multi-tier-memory-subsystem)
 4. [Performance & Latency Deep Dive (Why Multi-Agent AI Takes Time)](#-performance--latency-deep-dive-why-multi-agent-ai-takes-time)
-5. [Project Directory Layout](#-project-directory-layout)
-6. [Getting Started & Local Setup](#-getting-started--local-setup)
-7. [API Reference](#-api-reference)
-8. [Automated Testing](#-automated-testing)
+5. [🛡️ Enterprise Deterministic Guardrails System](#-enterprise-deterministic-guardrails-system)
+6. [Project Directory Layout](#-project-directory-layout)
+7. [Getting Started & Local Setup](#-getting-started--local-setup)
+8. [API Reference](#-api-reference)
+9. [Automated Testing](#-automated-testing)
 
 ---
 
@@ -428,23 +429,25 @@ Unlike a basic monolithic chatbot that passes a prompt directly into one LLM cal
 ```text
 multi agent chatbot/
 ├── app/
-│   ├── agents/          # Specialized Agents (Supervisor, RAG, Web, Code, Critic, Final)
-│   ├── api/             # API Endpoints (chat.py, health.py, documents.py)
+│   ├── agents/          # Specialized Agents (Supervisor, RAG, Finance, Product, Web, Code, General, Critic, Final)
+│   ├── api/             # API Endpoints (chat.py, health.py, documents.py, memory.py, guardrails.py)
 │   ├── config/          # Pydantic Settings & Environment configuration
-│   ├── database/        # Database layer
+│   ├── database/        # Async PostgreSQL connection & table initialization
 │   ├── graph/           # LangGraph State & Workflow Orchestration
-│   ├── memory/          # Memory managers
+│   ├── guardrails/      # Enterprise Deterministic Guardrails (Input, Output, PII, Secret, Injection, Jailbreak, Policy Engine, RAG, Tool, Memory, Streaming, Audit, User Messages)
+│   ├── memory/          # 5-Tier Cognitive Memory (Working Buffer, State, Postgres/JSON LTM, Autonomous Extractor)
 │   ├── models/          # Data Schemas (Pydantic v2)
-│   ├── rag/             # Ingestion, Loaders, Chunking, Hybrid Vector + BM25 Engine
-│   ├── services/        # Ollama LLM & Embedding integration
-│   ├── tools/           # Real-Time Search, Finance, and Math Tools
-│   ├── utils/           # Logging & Security utilities
+│   ├── rag/             # Ingestion, Loaders, Chunking, Hybrid Vector + BM25 + RRF Engine, Evidence Validator
+│   ├── services/        # Unified LLM (OpenRouter / Ollama) & Embedding Services
+│   ├── tools/           # Guarded Search, Finance, Retrieval, and AST-Safe Math Tools
+│   ├── utils/           # Structured Logging utilities
 │   ├── dependencies.py  # Dependency injection
-│   └── main.py          # FastAPI application entrypoint
+│   └── main.py          # FastAPI application entrypoint, CSP security headers & router mounting
 ├── documents/           # Indexed Knowledge Base documents
-├── frontend/            # Clean Web UI (index.html, styles.css, app.js)
-├── tests/               # Automated unit & integration tests
-├── .env / .env.example  # Environment configurations
+├── frontend/            # Dark-Theme Web UI (index.html, styles.css, app.js with DOM sanitization & security notices)
+├── tests/               # 181 Automated Pytest tests (TDD, Integration, Routing/RAG, Scenarios, Guardrails & UX Acceptance)
+├── run.py               # Single-command launcher (auto-opens browser & displays all service links)
+├── .env / .env.example  # Environment & Guardrails configuration templates
 ├── requirements.txt     # Python dependencies
 └── README.md            # Architecture & Documentation
 ```
@@ -486,6 +489,53 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 
 ---
 
+## 🛡️ Enterprise Deterministic Guardrails System
+
+The platform includes a zero-extra-dependency, **deterministic rule-based** security architecture (`app/guardrails/`) with fail-closed defaults and sub-millisecond evaluation overhead (~0.25–1.5 ms per request). All primary enforcement is deterministic Python — an LLM can never modify, disable, or override security rules.
+
+### Guardrail Types Implemented
+
+| # | Guardrail Type | What It Protects Against | Key Modules |
+|---|---|---|---|
+| **1** | **Input Validation & Rate-Limit** | Empty/oversized payloads, configurable character/token flooding (ignores harmless Markdown dividers), unsupported file/MIME types, path traversal, PDF `/JavaScript`, and request spam (`429` + dynamic `Retry-After`) | `input_guard.py`, `sanitizer.py` |
+| **2** | **PII Privacy (Input & Output)** | Emails, international & Bangladesh mobile numbers, context-gated NID, passport numbers, Luhn + IIN validated cards, bank accounts/IBAN, TIN/SSN, IPv4, DOB, addresses, and custom org IDs (`ALLOW`/`MASK`/`BLOCK`/`REQUIRE_CONFIRMATION`) | `pii_detector.py` |
+| **3** | **Secret & Credential Leakage** | OpenRouter/OpenAI/Anthropic/AWS/GitHub/Slack/Google/Stripe/HuggingFace keys, private/SSH keys, DB URLs, JWTs, OAuth tokens, passwords, and system prompt leaks — never logged or stored in browser/memory | `secret_detector.py` |
+| **4** | **Prompt Injection & Jailbreak** | Direct & indirect prompt injection, Base64 smuggling, leetspeak/spaced obfuscation, multilingual overrides (ES/FR/DE/BN), Unicode bidi/homoglyphs, Developer Mode / DAN personas, and routing hijacks (allows educational discussions) | `injection_detector.py`, `jailbreak_detector.py` |
+| **5** | **Content Safety & Toxicity** | Sexual exploitation, self-harm, explosives/weapons, actionable malware/ransomware, violent harm, direct threats, and hate/harassment — context-aware so defensive security education stays allowed | `content_filter.py`, `toxicity_detector.py` |
+| **6** | **RAG & Retrieval Security** | Indirect prompt injection inside documents, document-level ACLs, passage PII/secret redaction, citation provenance/grounding validation, and untrusted-evidence delimiters | `rag_guard.py`, `schema_validator.py` |
+| **7** | **Tool Execution & SSRF** | Unauthorized tools (allowlist), argument manipulation, execution timeouts, per-tool rate limits, SSRF/private/metadata IP blocking (`169.254.169.254`, `127.0.0.1`, RFC1918), and AST-sandboxed math | `tool_guard.py` |
+| **8** | **Memory Security (All 5 Layers)** | Blocks raw secrets & prompt-injection memory poisoning across working and long-term memory, masks PII before persistence, and enforces conversation ownership & user isolation | `memory_guard.py` |
+| **9** | **Streaming, Browser XSS/CSP & Custom Policies** | Rolling token-boundary SSE buffer, HTTP `Content-Security-Policy` + `DOMParser` Markdown sanitization, priority-ordered Custom Policy Engine, RBAC Admin API, and pseudonymized audit logs | `streaming_guard.py`, `policy_engine.py`, `audit_logger.py` |
+
+### Core Security Layers
+- **Input Guardrails (`input_guard.py`, `sanitizer.py`)**:
+  - **PII Detection & Auto-Masking (`pii_detector.py`)**: Detects and masks emails, international & Bangladesh mobile numbers (`+8801[3-9]...`), context-gated NID, passport numbers, Luhn + IIN validated credit/debit cards, bank accounts/IBAN, TIN/SSN, IPv4, DOB, physical addresses, and custom organization identifiers (`ALLOW` / `MASK` / `BLOCK` / `REQUIRE_CONFIRMATION`).
+  - **Secret & Credential Blocking (`secret_detector.py`)**: Blocks OpenRouter/OpenAI/Anthropic/AWS/GitHub/Slack/Google/Stripe/HuggingFace keys, private/SSH keys, database connection strings, JWTs, OAuth tokens, and passwords before reaching LangGraph or any LLM; never logs or persists raw credentials.
+  - **Prompt Injection & Jailbreak (`injection_detector.py`, `jailbreak_detector.py`)**: Detects direct, indirect, Base64-encoded, leetspeak/spaced obfuscated, and multilingual (Spanish, French, German, Bengali) injection attempts, Developer Mode / DAN personas, and supervisor routing manipulation, while preserving harmless educational and defensive security discussions.
+  - **Malicious Input, XSS & Configurable Repetition**: Blocks null bytes, bidi overrides, Cyrillic homoglyphs, active XSS payloads, and configurable character/token flooding (`GUARDRAILS_MAX_REPETITION_RUN`, `GUARDRAILS_MAX_TOKEN_REPETITION`) while allowing harmless Markdown dividers (`---`, `===`) and educational HTML/JS examples.
+  - **File Upload & Rate Limiting**: Enforces extension/MIME allowlists, path-traversal protection, PDF `/JavaScript` metadata blocking, upload size caps, and sliding-window rate limits with dynamic `Retry-After` headers.
+- **Output & Streaming Guardrails (`output_guard.py`, `streaming_guard.py`, `schema_validator.py`)**:
+  - Redacts accidental PII/secret leakage, blocks system-prompt leaks, enforces context-aware content & toxicity policies, repairs unbalanced Markdown fences, validates optional JSON/Pydantic schemas, verifies RAG citation provenance, and scans SSE tokens across token boundaries via a rolling lookahead buffer.
+- **RAG, Tool & Memory Guardrails (`rag_guard.py`, `tool_guard.py`, `memory_guard.py`)**:
+  - Wraps retrieved passages in `<<<UNTRUSTED_RETRIEVED_EVIDENCE_START>>>` delimiters, filters indirect prompt injections, enforces document-level ACLs, blocks SSRF/private/metadata IPs (`169.254.169.254`, `127.0.0.1`, `localhost`, RFC1918), enforces tool allowlists/timeouts, and protects all 5 memory layers against secret storage, memory poisoning, and cross-user access.
+- **Browser XSS & CSP Protection (`app/main.py`, `frontend/js/app.js`)**:
+  - Enforces HTTP `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, and `X-Frame-Options: DENY` headers, sanitizes rendered Markdown via `DOMParser` before DOM insertion, escapes all user input, and scrubs blocked credentials from browser `localStorage`.
+- **User-Facing Security Contract (`user_messages.py`)**:
+  - Strictly separates internal audit telemetry from user-facing messages — never exposes internal rule IDs, regex patterns, stack traces, file paths, or raw secrets. Supports consistent UI visual states: `ALLOWED`, `MASKED`, `BLOCKED`, `WARNED`, `REDACTED`, `RATE_LIMITED` (with live countdown), `ACCESS_DENIED`, and `INTERRUPTED`.
+- **Deterministic Policy Engine & Admin API (`policy_engine.py`, `app/api/guardrails.py`, `audit_logger.py`)**:
+  - Priority-ordered custom rule engine with deterministic conflict resolution, pseudonymized JSONL audit logs, and RBAC + constant-time API-key protected administration endpoints.
+
+### Security Dashboard Admin API (`X-Admin-API-Key` + `X-User-Role: admin`)
+- `GET /guardrails/status` — Safe, non-secret guardrail subsystem status and limits
+- `GET /guardrails/rules` — List custom rules ordered by priority
+- `POST /guardrails/rules` — Create a custom deterministic rule
+- `PUT /guardrails/rules/{rule_id}` — Update an existing rule
+- `DELETE /guardrails/rules/{rule_id}` — Delete a rule
+- `GET /guardrails/audit` — Query structured, credential-scrubbed security audit logs
+- `GET /guardrails/statistics` — Aggregated block/mask/PII/rule activation counts and latency metrics
+
+---
+
 ## 📡 API Reference
 
 ### Chat Endpoint
@@ -523,8 +573,12 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 
 ## 🧪 Automated Testing
 
-Run the test suite using `pytest`:
+Run the full regression test suite (**181 automated tests** covering routing, hybrid RAG & RRF ranking, memory, tools, API integration, deterministic guardrails, and user-facing UX acceptance):
 
 ```bash
-pytest tests/
+# Run the complete test suite
+python3 -m pytest -q
+
+# Run only the Guardrails & UX Acceptance suites (57 tests)
+python3 -m pytest tests/test_guardrails_suite.py tests/test_guardrails_ux_acceptance.py tests/test_guardrails_review_fixes.py -v
 ```

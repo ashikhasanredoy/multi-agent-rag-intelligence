@@ -77,6 +77,14 @@ class ChatResponse(BaseModel):
     sources: List[SourceCitation] = Field(default_factory=list, description="Citations used in the response.")
     confidence: Optional[float] = Field(default=1.0, description="Overall confidence score.")
     latency_seconds: Optional[float] = Field(default=None, description="Execution latency in seconds.")
+    # Backward-compatible user-facing security contract fields
+    status: str = Field(default="ALLOWED", description="User-facing security status (ALLOWED, MASKED, REDACTED, WARNED).")
+    security_notice: bool = Field(default=False, description="Whether a privacy/security notice should be displayed.")
+    security_title: Optional[str] = Field(default=None, description="User-facing security notice title.")
+    security_message: Optional[str] = Field(default=None, description="User-facing security notice body.")
+    security_footer: Optional[str] = Field(default=None, description="Optional compact privacy footer.")
+    retry_after: Optional[int] = Field(default=None, description="Retry-after duration in seconds if rate limited.")
+    request_processed: bool = Field(default=True, description="Whether the request was processed by the AI pipeline.")
 
 
 class HealthCheck(BaseModel):

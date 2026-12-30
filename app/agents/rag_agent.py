@@ -2,21 +2,28 @@ from typing import Dict, Any, List
 from app.tools.retrieval_tool import retrieval_tool
 from app.services.llm import llm_service
 from app.models.schemas import SourceCitation
+from app.guardrails.rag_guard import rag_guard
 from app.utils.logging import logger
 
 
 class RAGAgent:
     """Document Ingestion & Knowledge Base Retrieval Agent."""
 
-    async def execute(self, query: str) -> Dict[str, Any]:
+    async def execute(self, query: str, user_id: str = None, user_role: str = "user") -> Dict[str, Any]:
         logger.info(f"RAGAgent executing query: {query}")
         
         retrieved_docs = await retrieval_tool.retrieve_documents(query, top_k=4)
-        
+
+        # Apply RAG security guardrails (ACL, indirect prompt injection, PII/secret redaction)
+        rag_guard_result = rag_guard.validate_and_sanitize_chunks(
+            retrieved_docs, user_id=user_id, user_role=user_role
+        )
+        safe_docs = rag_guard_result.safe_chunks
+
         sources: List[SourceCitation] = []
         context_blocks = []
 
-        for doc in retrieved_docs:
+        for doc in safe_docs:
             fname = doc.get("filename", "Knowledge Base Document")
             sources.append(SourceCitation(
                 document=fname,
@@ -30,7 +37,7 @@ class RAGAgent:
                 f"[Document: {doc.get('filename')}, Page: {doc.get('page')}]\n{doc.get('content')}"
             )
 
-        context_text = "\n\n---\n\n".join(context_blocks) if context_blocks else "No matching documents found in knowledge base."
+        context_text = rag_guard.wrap_untrusted_evidence(context_blocks)
 
         system_prompt = (
             "You are a specialized Document Intelligence & RAG Agent.\n"

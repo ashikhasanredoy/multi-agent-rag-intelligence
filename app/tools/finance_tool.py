@@ -2,6 +2,7 @@ import asyncio
 import httpx
 from typing import List, Dict, Any, Optional
 from datetime import datetime
+from app.guardrails.tool_guard import tool_guard
 from app.utils.logging import logger
 
 try:
@@ -54,6 +55,7 @@ class FinanceTool:
             logger.warning("yfinance is not installed.")
             return None
         try:
+            tool_guard.validate_tool_call("finance_tool", {"symbol": symbol})
             ticker_obj = yf.Ticker(symbol.strip().upper())
             fast = ticker_obj.fast_info
             price = fast.get("lastPrice") or fast.get("regularMarketPrice") or fast.get("last_price")

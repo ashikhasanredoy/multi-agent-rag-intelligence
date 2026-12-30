@@ -13,6 +13,7 @@ from app.api.health import router as health_router
 from app.api.chat import router as chat_router
 from app.api.documents import router as documents_router
 from app.api.memory import router as memory_router
+from app.api.guardrails import router as guardrails_router
 from app.services.llm import llm_service
 from app.database.postgres import init_db, close_db
 
@@ -64,6 +65,29 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    # Security Headers & Content-Security-Policy (CSP) Middleware
+    @app.middleware("http")
+    async def add_security_headers(request, call_next):
+        response = await call_next(request)
+        csp = (
+            "default-src 'self'; "
+            "script-src 'self' https://unpkg.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; "
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com; "
+            "font-src 'self' https://fonts.gstatic.com data:; "
+            "img-src 'self' data: https:; "
+            "connect-src 'self'; "
+            "object-src 'none'; "
+            "base-uri 'self'; "
+            "frame-ancestors 'none'"
+        )
+        # Keep Swagger/ReDoc docs functional on /docs and /redoc while enforcing strict CSP on app routes
+        if request.url.path not in ("/docs", "/redoc", "/openapi.json"):
+            response.headers.setdefault("Content-Security-Policy", csp)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        return response
+
     # Mount static assets if frontend directory exists
     if FRONTEND_DIR.exists():
         app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
@@ -73,6 +97,7 @@ def create_app() -> FastAPI:
     app.include_router(chat_router)
     app.include_router(documents_router)
     app.include_router(memory_router)
+    app.include_router(guardrails_router)
 
     # Root endpoint serves the interactive web UI
     @app.get("/", tags=["UI"])

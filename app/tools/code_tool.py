@@ -1,6 +1,8 @@
 import ast
 import math
 from typing import Dict, Any
+from app.guardrails.exceptions import GuardrailError
+from app.guardrails.tool_guard import tool_guard
 from app.utils.logging import logger
 
 
@@ -11,6 +13,9 @@ class CodeTool:
     def evaluate_math_expression(expr: str) -> Dict[str, Any]:
         """Safely evaluate mathematical expressions."""
         try:
+            # Guardrail argument & forbidden-identifier validation
+            tool_guard.validate_tool_call("code_tool", {"expr": expr})
+
             # Clean expression
             clean_expr = expr.strip()
             allowed_names = {
@@ -33,6 +38,8 @@ class CodeTool:
             code = compile(node, "<string>", "eval")
             result = eval(code, {"__builtins__": {}}, allowed_names)
             return {"success": True, "result": result, "expression": clean_expr}
+        except GuardrailError as ge:
+            return {"success": False, "error": ge.safe_detail, "expression": expr}
         except Exception as e:
             return {"success": False, "error": str(e), "expression": expr}
 

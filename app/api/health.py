@@ -5,6 +5,7 @@ import httpx
 from app.config.settings import get_settings
 from app.services.llm import llm_service
 from app.models.schemas import HealthCheck
+from app.guardrails.config import get_guardrails_settings
 
 router = APIRouter(prefix="/health", tags=["Health"])
 
@@ -13,7 +14,8 @@ router = APIRouter(prefix="/health", tags=["Health"])
 async def overall_health():
     settings = get_settings()
     llm_health = await llm_service.check_health()
-    
+    guardrails_status = get_guardrails_settings().safe_summary()
+
     return HealthCheck(
         status="healthy" if llm_health.get("model_ready") else "degraded",
         version=settings.VERSION,
@@ -21,6 +23,10 @@ async def overall_health():
         services={
             "llm": llm_health,
             "environment": settings.ENVIRONMENT,
+            "guardrails": {
+                "enabled": guardrails_status["enabled"],
+                "fail_closed": guardrails_status["fail_closed"],
+            },
         }
     )
 

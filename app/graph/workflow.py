@@ -15,6 +15,12 @@ from app.models.schemas import ChatResponse, SourceCitation
 from app.memory.pg_store import memory_store
 from app.memory.buffer import working_memory
 from app.memory.extractor import memory_extractor
+from app.guardrails.config import GuardrailAction, GuardrailScope
+from app.guardrails.exceptions import InputGuardrailBlockedError
+from app.guardrails.memory_guard import memory_guard
+from app.guardrails.output_guard import output_guard
+from app.guardrails.policy_engine import policy_engine
+from app.guardrails.user_messages import SecurityStatus, build_security_response
 from app.utils.logging import logger
 
 
@@ -28,10 +34,21 @@ class MultiAgentWorkflow:
         self,
         conversation_id: str,
         query: str,
-        history: Optional[List[Dict[str, Any]]] = None
+        history: Optional[List[Dict[str, Any]]] = None,
+        user_id: Optional[str] = None,
+        user_role: str = "user",
+        request_id: Optional[str] = None,
+        input_guard_result: Optional[Any] = None,
     ) -> ChatResponse:
         start_time = time.perf_counter()
         logger.info(f"Starting Multi-Agent Workflow for query: '{query}' (Conv: {conversation_id})")
+
+        # Validate conversation ownership & register owner if provided
+        if user_id:
+            memory_guard.validate_conversation_ownership(
+                conversation_id, user_id=user_id, user_role=user_role
+            )
+            memory_guard.register_conversation_owner(conversation_id, user_id)
 
         # Restore / sync any previous conversation history turns into working memory
         if history:
@@ -50,6 +67,11 @@ class MultiAgentWorkflow:
         # Handle exceptions gracefully
         if isinstance(recalled_memories, Exception) or not isinstance(recalled_memories, list):
             recalled_memories = []
+
+        # Filter recalled memories for user isolation and safety
+        recalled_memories = memory_guard.filter_recalled_memories(
+            recalled_memories, user_id=user_id, user_role=user_role
+        )
 
         memory_strings = [
             f"- [{rm.memory.category.value.upper()}] {rm.memory.content}"
@@ -77,6 +99,22 @@ class MultiAgentWorkflow:
         state["intent"] = decision.intent
         state["selected_agents"] = decision.agents
         logger.info(f"Supervisor routed intent: '{decision.intent}' to agents: {decision.agents}")
+
+        # Enforce per-agent custom policy restrictions before dispatch
+        for agent_name in decision.agents:
+            agent_pol = policy_engine.evaluate(
+                query,
+                scope=GuardrailScope.INPUT,
+                user_role=user_role,
+                agent_name=agent_name,
+            )
+            if agent_pol.action in (GuardrailAction.BLOCK, GuardrailAction.ESCALATE):
+                raise InputGuardrailBlockedError(
+                    f"Access to agent '{agent_name}' is restricted by security policy.",
+                    category="agent_restriction",
+                    severity=agent_pol.highest_severity.value,
+                    triggered_rules=agent_pol.triggered_rule_ids,
+                )
 
         # 4. Agent Execution Node (Concurrent Multi-Agent or Specialized Single-Agent)
         selected = decision.agents
@@ -198,10 +236,69 @@ class MultiAgentWorkflow:
             latency=latency
         )
 
-        # 7. Memory Updates:
+        # 6b. Deterministic Output Guardrails (PII, Secrets, Content Policy, Citations, Schema)
+        out_guard = output_guard.evaluate(
+            response.answer,
+            sources=response.sources,
+            agent_name=response.agent,
+            conversation_id=conversation_id,
+            request_id=request_id,
+            user_role=user_role,
+        )
+        response.answer = out_guard.sanitized_answer
+        response.sources = out_guard.verified_sources
+
+        # Populate user-facing security contract fields from REAL backend decisions
+        if out_guard.action in (GuardrailAction.REDACT, GuardrailAction.MASK):
+            notice = build_security_response(
+                category="output_redaction",
+                status=SecurityStatus.REDACTED,
+                conversation_id=conversation_id,
+            )
+            response.status = notice.status
+            response.security_notice = True
+            response.security_title = notice.title
+            response.security_message = notice.message
+            response.security_footer = notice.notice_footer
+        elif input_guard_result is not None and input_guard_result.action in (GuardrailAction.MASK, GuardrailAction.REDACT):
+            notice = build_security_response(
+                category="pii_detected",
+                status=SecurityStatus.MASKED,
+                conversation_id=conversation_id,
+                pii_types=getattr(input_guard_result, "pii_types", None),
+            )
+            response.status = notice.status
+            response.security_notice = True
+            response.security_title = notice.title
+            response.security_message = notice.message
+            response.security_footer = notice.notice_footer
+        elif input_guard_result is not None and input_guard_result.action == GuardrailAction.WARN:
+            notice = build_security_response(
+                category="warned",
+                status=SecurityStatus.WARNED,
+                conversation_id=conversation_id,
+                custom_message=getattr(input_guard_result, "custom_message", None),
+            )
+            response.status = notice.status
+            response.security_notice = True
+            response.security_title = notice.title
+            response.security_message = notice.message
+        else:
+            response.status = SecurityStatus.ALLOWED.value
+            response.security_notice = False
+
+        # 7. Memory Updates (Protected by MemoryGuard):
         # A. Update Working Short-Term Dialogue Buffer
-        working_memory.add_turn(conversation_id, "user", query)
-        working_memory.add_turn(conversation_id, "assistant", response.answer)
+        safe_q_mem = memory_guard.validate_for_persistence(
+            query, layer="working_memory", conversation_id=conversation_id, block_on_secret=False
+        )
+        safe_a_mem = memory_guard.validate_for_persistence(
+            response.answer, layer="working_memory", conversation_id=conversation_id, block_on_secret=False
+        )
+        if safe_q_mem.allowed:
+            working_memory.add_turn(conversation_id, "user", safe_q_mem.sanitized_content)
+        if safe_a_mem.allowed:
+            working_memory.add_turn(conversation_id, "assistant", safe_a_mem.sanitized_content)
 
         # B. Asynchronous Autonomous Long-Term Memory Extraction
         asyncio.create_task(

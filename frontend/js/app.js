@@ -777,10 +777,31 @@ document.addEventListener('DOMContentLoaded', () => {
     const row = document.createElement('div');
     row.className = `message-row ${msg.role}`;
 
+    function sanitizeRenderedHtml(rawHtml) {
+      if (!rawHtml) return '';
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(rawHtml, 'text/html');
+      // Remove executable / active elements
+      doc.querySelectorAll('script, iframe, object, embed, form, meta, link, base, style').forEach(el => el.remove());
+      // Remove inline event handlers and unsafe URL schemes
+      doc.querySelectorAll('*').forEach(el => {
+        Array.from(el.attributes).forEach(attr => {
+          const name = attr.name.toLowerCase();
+          const val = (attr.value || '').trim().toLowerCase();
+          if (name.startsWith('on')) {
+            el.removeAttribute(attr.name);
+          } else if ((name === 'href' || name === 'src' || name === 'action') && (val.startsWith('javascript:') || val.startsWith('data:text/html') || val.startsWith('vbscript:'))) {
+            el.removeAttribute(attr.name);
+          }
+        });
+      });
+      return doc.body.innerHTML;
+    }
+
     const isUser = msg.role === 'user';
     let formattedContent = msg.content;
     if (!isUser && window.marked) {
-      formattedContent = marked.parse(msg.content);
+      formattedContent = sanitizeRenderedHtml(marked.parse(msg.content));
     } else {
       formattedContent = `<p>${escapeHtml(msg.content)}</p>`;
     }
@@ -870,15 +891,72 @@ document.addEventListener('DOMContentLoaded', () => {
       </div>
     `;
 
+    function renderSecurityNoticeHtml(notice) {
+      if (!notice || !notice.security_notice) return '';
+      const status = (notice.status || 'BLOCKED').toUpperCase();
+      const statusSlug = status.toLowerCase().replace(/_/g, '-');
+      const title = escapeHtml(notice.title || 'Security Notice');
+      const message = escapeHtml(notice.message || '');
+      const footer = notice.notice_footer ? `<div class="security-notice-footer">${escapeHtml(notice.notice_footer)}</div>` : '';
+
+      let iconSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>';
+      if (status === 'MASKED' || status === 'REDACTED') {
+        iconSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>';
+      } else if (status === 'WARNED' || status === 'REQUIRE_CONFIRMATION' || status === 'RATE_LIMITED') {
+        iconSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>';
+      } else if (status === 'ACCESS_DENIED' || status === 'AUTHENTICATION_REQUIRED') {
+        iconSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>';
+      }
+
+      const retryHtml = (status === 'RATE_LIMITED' && notice.retry_after)
+        ? `<div class="security-retry-countdown" data-retry="${Number(notice.retry_after)}">Retry available in <strong>${Number(notice.retry_after)}s</strong></div>`
+        : '';
+
+      return `
+        <div class="security-notice-card status-${statusSlug}" role="alert">
+          <div class="security-notice-header">
+            <span class="security-notice-icon">${iconSvg}</span>
+            <span class="security-notice-title">${title}</span>
+          </div>
+          <div class="security-notice-body">${message}</div>
+          ${retryHtml}
+          ${footer}
+        </div>
+      `;
+    }
+
+    const securityNoticeHtml = (!isUser && msg.securityNotice) ? renderSecurityNoticeHtml(msg.securityNotice) : '';
+    const isBlockedOnly = !isUser && msg.securityNotice && msg.requestProcessed === false;
+
     row.innerHTML = `
       <div class="message-body">
-        <div class="message-bubble">
-          ${formattedContent}
-          ${sourcesHtml}
-        </div>
+        ${isBlockedOnly ? securityNoticeHtml : `
+          ${securityNoticeHtml}
+          <div class="message-bubble">
+            ${formattedContent}
+            ${sourcesHtml}
+          </div>
+        `}
         ${actionButtons}
       </div>
     `;
+
+    // Start countdown timer for RATE_LIMITED notifications
+    const countdownEl = row.querySelector('.security-retry-countdown');
+    if (countdownEl) {
+      let remaining = parseInt(countdownEl.getAttribute('data-retry') || '0', 10);
+      if (remaining > 0) {
+        const timer = setInterval(() => {
+          remaining -= 1;
+          if (remaining <= 0) {
+            clearInterval(timer);
+            countdownEl.innerHTML = 'You may send a new message now.';
+          } else {
+            countdownEl.innerHTML = `Retry available in <strong>${remaining}s</strong>`;
+          }
+        }, 1000);
+      }
+    }
 
     const copyBtn = row.querySelector('.copy-msg-btn');
     if (copyBtn) {
@@ -918,7 +996,8 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!conv) return;
 
     if (conv.messages.length === 0) {
-      conv.title = text.length > 28 ? text.slice(0, 28) + '...' : text;
+      const safeTitleText = text.replace(/\b(?:sk-or-v1-[A-Za-z0-9]{10,}|sk-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|(?:postgres(?:ql)?|mysql|mongodb|redis):\/\/[^\s]+)\b/gi, '[REDACTED]');
+      conv.title = safeTitleText.length > 28 ? safeTitleText.slice(0, 28) + '...' : safeTitleText;
       elements.currentChatTitle.textContent = conv.title;
       saveConversations();
     }
@@ -970,7 +1049,33 @@ document.addEventListener('DOMContentLoaded', () => {
         })
       });
 
-      if (!res.ok) throw new Error('API error');
+      if (!res.ok) {
+        let errData = null;
+        try {
+          errData = await res.json();
+        } catch (_) {}
+
+        if (errData && errData.status && errData.message) {
+          const retryHeader = res.headers.get('Retry-After');
+          if (!errData.retry_after && retryHeader) {
+            errData.retry_after = parseInt(retryHeader, 10) || null;
+          }
+          assistantMessage.securityNotice = errData;
+          assistantMessage.requestProcessed = false;
+          assistantMessage.content = '';
+
+          // Never store unmasked credentials or secrets in local conversation history or sidebar title
+          if (errData.message.toLowerCase().includes('credential') || errData.message.toLowerCase().includes('api key')) {
+            userMessage.content = '[Message redacted for security — sensitive credential detected]';
+            if (conv.messages.length <= 2) {
+              conv.title = 'Security Notice';
+              elements.currentChatTitle.textContent = conv.title;
+            }
+          }
+          return;
+        }
+        throw new Error('Something went wrong while processing your request. Please try again later.');
+      }
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder('utf-8');
@@ -999,14 +1104,41 @@ document.addEventListener('DOMContentLoaded', () => {
                 assistantMessage.agent = event.agent || 'general_agent';
                 assistantMessage.sources = event.sources || [];
                 assistantMessage.latency = event.latency;
+                if (event.security_notice) {
+                  assistantMessage.securityNotice = {
+                    status: event.status,
+                    title: event.security_title,
+                    message: event.security_message,
+                    notice_footer: event.security_footer,
+                    security_notice: true,
+                    request_processed: event.request_processed !== false
+                  };
+                }
                 elements.agentThinkingCard.classList.add('hidden');
               } else if (event.type === 'token') {
                 elements.agentThinkingCard.classList.add('hidden');
                 assistantMessage.content += event.content;
                 renderMessages();
                 scrollToBottom();
+              } else if (event.type === 'security_interrupted' || event.type === 'security_blocked') {
+                elements.agentThinkingCard.classList.add('hidden');
+                assistantMessage.securityNotice = event;
+                assistantMessage.requestProcessed = false;
+                if (event.type === 'security_blocked') {
+                  assistantMessage.content = '';
+                }
+                renderMessages();
+                scrollToBottom();
               } else if (event.type === 'error') {
-                assistantMessage.content += `\n[Error: ${event.content}]`;
+                assistantMessage.securityNotice = {
+                  status: 'INTERNAL_ERROR',
+                  title: 'Service Notice',
+                  message: 'Something went wrong while processing your request. Please try again later.',
+                  security_notice: true,
+                  request_processed: false
+                };
+                assistantMessage.requestProcessed = false;
+                assistantMessage.content = '';
                 renderMessages();
               }
             } catch (e) {
@@ -1020,7 +1152,15 @@ document.addEventListener('DOMContentLoaded', () => {
         assistantMessage.latency = ((performance.now() - startTime) / 1000).toFixed(2);
       }
     } catch (err) {
-      assistantMessage.content = `Error: ${err.message}`;
+      assistantMessage.securityNotice = {
+        status: 'INTERNAL_ERROR',
+        title: 'Service Notice',
+        message: 'Something went wrong while processing your request. Please try again later.',
+        security_notice: true,
+        request_processed: false
+      };
+      assistantMessage.requestProcessed = false;
+      assistantMessage.content = '';
     } finally {
       elements.agentThinkingCard.classList.add('hidden');
       state.isGenerating = false;

@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 
+from app.guardrails.tool_guard import tool_guard
 from app.utils.logging import logger
 
 try:
@@ -90,6 +91,9 @@ class SearchTool:
         """
         results: List[Dict[str, Any]] = []
         seen_urls = set()
+
+        # Validate query arguments & block SSRF/unsafe URLs before network I/O
+        tool_guard.validate_tool_call("search_tool", {"query": query, "max_results": max_results})
 
         def add_result(title: str, snippet: str, url: str, source: str) -> None:
             """
@@ -196,7 +200,7 @@ class SearchTool:
         except Exception as e:
             logger.debug(f"Wikipedia search skipped: {e}")
 
-        return results[:max_results * 2]
+        return tool_guard.sanitize_tool_output(results[:max_results * 2])
 
 
 search_tool = SearchTool()

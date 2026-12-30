@@ -4,12 +4,15 @@ Files are stored in ./documents/, embedded into the Hybrid Vector Store (in-memo
 AND their metadata is persisted to the PostgreSQL uploaded_documents table.
 """
 from pathlib import Path
-from fastapi import APIRouter, UploadFile, File, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, UploadFile, File, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import text
 
 from app.rag.ingestion import ingestion_service
 from app.database.postgres import get_db_session
+from app.guardrails.exceptions import GuardrailError
+from app.guardrails.input_guard import input_guard
+from app.guardrails.rag_guard import rag_guard
 from app.utils.logging import logger
 
 router = APIRouter(prefix="/documents", tags=["Documents"])
@@ -74,8 +77,21 @@ async def _list_docs_from_db():
 
 
 @router.post("/upload")
-async def upload_document(file: UploadFile = File(...)):
+async def upload_document(http_request: Request, file: UploadFile = File(...)):
     """Upload and index a document (PDF, DOCX, TXT, MD, CSV) into the Hybrid RAG engine."""
+    user_role = http_request.headers.get("X-User-Role", "user")
+    user_id = http_request.headers.get("X-User-Id")
+
+    # 0. Pre-ingestion Guardrail Validation (filename, extension, MIME type)
+    try:
+        input_guard.validate_upload(
+            filename=file.filename or "",
+            content_type=file.content_type,
+            user_role=user_role,
+        )
+    except GuardrailError as exc:
+        return JSONResponse(status_code=exc.http_status, content=exc.to_safe_dict())
+
     # 1. Check maximum files limit
     existing_docs = ingestion_service.list_documents()
     is_new_file = not any(d["filename"] == file.filename for d in existing_docs)
@@ -88,12 +104,16 @@ async def upload_document(file: UploadFile = File(...)):
     try:
         temp_dir = Path("./data/temp_uploads")
         temp_dir.mkdir(parents=True, exist_ok=True)
-        temp_file = temp_dir / file.filename
+        safe_name = Path(file.filename).name
+        temp_file = temp_dir / safe_name
 
-        # 2. Check file size during write
+        # 2. Check file size & sample bytes during write
         total_size = 0
+        first_chunk_sample = b""
         with open(temp_file, "wb") as buffer:
             while chunk := await file.read(1024 * 1024):  # 1MB chunks
+                if not first_chunk_sample:
+                    first_chunk_sample = chunk[:8192]
                 total_size += len(chunk)
                 if total_size > MAX_FILE_SIZE_BYTES:
                     buffer.close()
@@ -105,10 +125,27 @@ async def upload_document(file: UploadFile = File(...)):
                     )
                 buffer.write(chunk)
 
-        result = await ingestion_service.ingest_file(str(temp_file), filename=file.filename)
+        # Post-read metadata & size guardrail check
+        try:
+            input_guard.validate_upload(
+                filename=safe_name,
+                content_type=file.content_type,
+                file_size_bytes=total_size,
+                sample_bytes=first_chunk_sample,
+                user_role=user_role,
+            )
+        except GuardrailError as exc:
+            if temp_file.exists():
+                temp_file.unlink()
+            return JSONResponse(status_code=exc.http_status, content=exc.to_safe_dict())
+
+        result = await ingestion_service.ingest_file(str(temp_file), filename=safe_name)
+
+        if user_id:
+            rag_guard.register_document_acl(safe_name, owner_id=user_id, is_public=True)
 
         # 3. Persist metadata to PostgreSQL
-        ext = Path(file.filename).suffix.lower().replace(".", "")
+        ext = Path(safe_name).suffix.lower().replace(".", "")
         await _upsert_doc_in_db(
             filename=result["filename"],
             size=result["size"],
@@ -121,12 +158,15 @@ async def upload_document(file: UploadFile = File(...)):
         raise
     except Exception as e:
         logger.error(f"Failed to upload and ingest document: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Failed to upload and ingest document.")
 
 
 @router.get("")
-async def list_documents():
-    """List all indexed documents in the knowledge base."""
+async def list_documents(http_request: Request):
+    """List all indexed documents in the knowledge base (filtered by document ACL)."""
+    user_role = http_request.headers.get("X-User-Role", "user")
+    user_id = http_request.headers.get("X-User-Id")
+
     # Try DB first, fall back to filesystem
     db_docs = await _list_docs_from_db()
     if db_docs is not None:
@@ -134,9 +174,14 @@ async def list_documents():
     else:
         docs = ingestion_service.list_documents()
 
+    accessible_docs = [
+        d for d in docs
+        if rag_guard.is_document_accessible(d["filename"], user_id=user_id, user_role=user_role)
+    ]
+
     return {
-        "documents": docs,
-        "total_count": len(docs),
+        "documents": accessible_docs,
+        "total_count": len(accessible_docs),
         "max_limit": MAX_DOCUMENTS,
         "max_size_mb": 500
     }
@@ -155,10 +200,20 @@ async def delete_document(filename: str):
 
 
 @router.get("/file/{filename}")
-async def get_document_file(filename: str):
+async def get_document_file(filename: str, http_request: Request):
     """Serve a document file so the user can inspect and verify it directly."""
-    doc_path = Path("./documents") / filename
+    from app.guardrails.user_messages import SecurityStatus, build_security_response
+
+    user_role = http_request.headers.get("X-User-Role", "user")
+    user_id = http_request.headers.get("X-User-Id")
+
+    safe_name = Path(filename).name
+    if safe_name != filename or not rag_guard.is_document_accessible(safe_name, user_id=user_id, user_role=user_role):
+        denied = build_security_response(category="rag_security", status=SecurityStatus.ACCESS_DENIED)
+        return JSONResponse(status_code=403, content=denied.model_dump())
+
+    doc_path = Path("./documents") / safe_name
     if not doc_path.exists():
         raise HTTPException(status_code=404, detail="Document file not found.")
-    media_type = "application/pdf" if filename.lower().endswith(".pdf") else "text/plain"
-    return FileResponse(path=str(doc_path), filename=filename, media_type=media_type)
+    media_type = "application/pdf" if safe_name.lower().endswith(".pdf") else "text/plain"
+    return FileResponse(path=str(doc_path), filename=safe_name, media_type=media_type)

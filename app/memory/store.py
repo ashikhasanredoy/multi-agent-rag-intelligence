@@ -8,6 +8,8 @@ from datetime import datetime
 
 from app.memory.models import MemoryItem, MemoryCategory, MemoryRecallResult
 from app.services.embeddings import embedding_service
+from app.guardrails.exceptions import MemoryGuardrailBlockedError
+from app.guardrails.memory_guard import memory_guard
 from app.utils.logging import logger
 
 
@@ -75,6 +77,17 @@ class LongTermMemoryStore:
         clean_content = content.strip()
         if not clean_content:
             raise ValueError("Memory content cannot be empty.")
+
+        # Apply MemoryGuard: block secrets & prompt injections, mask PII before persistence
+        decision = memory_guard.validate_for_persistence(
+            clean_content, layer="long_term_memory", block_on_secret=True
+        )
+        if not decision.allowed:
+            raise MemoryGuardrailBlockedError(
+                f"Memory persistence blocked: {decision.blocked_reason or 'security policy violation'}.",
+                triggered_rules=decision.triggered_rules,
+            )
+        clean_content = decision.sanitized_content
 
         # Check for near duplicate memory to avoid redundancy
         for existing in self.memories.values():

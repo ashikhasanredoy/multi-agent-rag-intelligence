@@ -20,6 +20,8 @@ from app.memory.models import MemoryItem, MemoryCategory, MemoryRecallResult
 from app.memory.store import LongTermMemoryStore
 from app.database.postgres import get_db_session
 from app.services.embeddings import embedding_service
+from app.guardrails.exceptions import MemoryGuardrailBlockedError
+from app.guardrails.memory_guard import memory_guard
 from app.utils.logging import logger
 
 
@@ -102,6 +104,17 @@ class PostgresLongTermMemoryStore:
         clean_content = content.strip()
         if not clean_content:
             raise ValueError("Memory content cannot be empty.")
+
+        # Apply MemoryGuard: never store raw secrets or prompt injections; mask PII
+        decision = memory_guard.validate_for_persistence(
+            clean_content, layer="long_term_memory", block_on_secret=True
+        )
+        if not decision.allowed:
+            raise MemoryGuardrailBlockedError(
+                f"Memory persistence blocked: {decision.blocked_reason or 'security policy violation'}.",
+                triggered_rules=decision.triggered_rules,
+            )
+        clean_content = decision.sanitized_content
 
         # If PostgreSQL is not available, delegate directly to persistent disk store
         if not await self._is_pg_healthy():

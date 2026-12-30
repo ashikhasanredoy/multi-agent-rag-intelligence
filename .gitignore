@@ -12,6 +12,8 @@ ENV/
 
 # Temporary data & caches
 data/temp_uploads/
+data/guardrails_audit.jsonl
+data/guardrails_rules.json
 .pytest_cache/
 *.log
 

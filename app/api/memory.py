@@ -1,5 +1,6 @@
 from typing import Optional, List
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import JSONResponse
 from app.memory.models import (
     MemoryItem,
     MemoryAddRequest,
@@ -8,6 +9,7 @@ from app.memory.models import (
     MemoryCategory
 )
 from app.memory.pg_store import memory_store
+from app.guardrails.exceptions import GuardrailError
 from app.utils.logging import logger
 
 router = APIRouter(prefix="/memory", tags=["Memory"])
@@ -39,6 +41,8 @@ async def add_memory(payload: MemoryAddRequest):
             metadata=payload.metadata or {"source": "manual_api"}
         )
         return item
+    except GuardrailError as exc:
+        return JSONResponse(status_code=exc.http_status, content=exc.to_safe_dict())
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:

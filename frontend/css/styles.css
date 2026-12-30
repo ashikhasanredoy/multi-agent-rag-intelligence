@@ -654,6 +654,107 @@ code, pre {
   border-color: #da3633;
 }
 
+/* ==========================================================================
+   SECURITY & PRIVACY NOTIFICATION CARDS (Consistent Chat UI States)
+   ========================================================================== */
+
+.security-notice-card {
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-bottom: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.security-notice-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.security-notice-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.security-notice-body {
+  color: var(--text-primary);
+  opacity: 0.92;
+}
+
+.security-notice-footer {
+  margin-top: 6px;
+  font-size: 11.5px;
+  opacity: 0.75;
+}
+
+.security-retry-countdown {
+  margin-top: 8px;
+  display: inline-block;
+  padding: 3px 9px;
+  border-radius: 6px;
+  font-size: 12px;
+  background: rgba(210, 153, 34, 0.18);
+  color: #e3b341;
+}
+
+/* MASKED / REDACTED: Subtle Green Privacy Indicator */
+.security-notice-card.status-masked,
+.security-notice-card.status-redacted {
+  border-color: rgba(63, 185, 80, 0.35);
+  background: rgba(63, 185, 80, 0.08);
+}
+.security-notice-card.status-masked .security-notice-header,
+.security-notice-card.status-redacted .security-notice-header {
+  color: #3fb950;
+}
+
+/* BLOCKED / ACCESS_DENIED / FILE_RESTRICTED / OUTPUT_REJECTED / INTERNAL_ERROR: Red Warning */
+.security-notice-card.status-blocked,
+.security-notice-card.status-access-denied,
+.security-notice-card.status-file-restricted,
+.security-notice-card.status-output-rejected,
+.security-notice-card.status-authentication-required,
+.security-notice-card.status-internal-error {
+  border-color: rgba(248, 81, 73, 0.4);
+  background: rgba(248, 81, 73, 0.09);
+}
+.security-notice-card.status-blocked .security-notice-header,
+.security-notice-card.status-access-denied .security-notice-header,
+.security-notice-card.status-file-restricted .security-notice-header,
+.security-notice-card.status-output-rejected .security-notice-header,
+.security-notice-card.status-authentication-required .security-notice-header,
+.security-notice-card.status-internal-error .security-notice-header {
+  color: #f85149;
+}
+
+/* WARNED / RATE_LIMITED / REQUIRE_CONFIRMATION: Amber Warning */
+.security-notice-card.status-warned,
+.security-notice-card.status-rate-limited,
+.security-notice-card.status-require-confirmation {
+  border-color: rgba(210, 153, 34, 0.42);
+  background: rgba(210, 153, 34, 0.09);
+}
+.security-notice-card.status-warned .security-notice-header,
+.security-notice-card.status-rate-limited .security-notice-header,
+.security-notice-card.status-require-confirmation .security-notice-header {
+  color: #d29922;
+}
+
+/* INTERRUPTED: Orange Stream Interruption Notice */
+.security-notice-card.status-interrupted {
+  border-color: rgba(240, 136, 62, 0.45);
+  background: rgba(240, 136, 62, 0.1);
+}
+.security-notice-card.status-interrupted .security-notice-header {
+  color: #f0883e;
+}
+
 @media (hover: none) {
   .message-footer-actions {
     opacity: 0.9 !important;

@@ -38,12 +38,15 @@ class MemoryExtractor:
         heuristic_extracted = self._fast_pattern_extract(clean_q, conversation_id)
         if heuristic_extracted:
             for item in heuristic_extracted:
-                await memory_store.add_memory(
-                    content=item["content"],
-                    category=item["category"],
-                    importance=item.get("importance", 4),
-                    metadata={"source": "heuristic", "conversation_id": conversation_id}
-                )
+                try:
+                    await memory_store.add_memory(
+                        content=item["content"],
+                        category=item["category"],
+                        importance=item.get("importance", 4),
+                        metadata={"source": "heuristic", "conversation_id": conversation_id}
+                    )
+                except Exception as e:
+                    logger.warning(f"Skipping unsafe heuristic memory item: {e}")
             return
 
         # 2. Heuristic check to decide if LLM extraction is needed
